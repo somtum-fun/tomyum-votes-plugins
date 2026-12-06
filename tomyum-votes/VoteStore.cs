@@ -156,17 +156,27 @@ public sealed class MySqlVoteStore : IVoteStore
                 if (exists is null)
                     throw new InvalidOperationException($"user {userId} doesn't exist");
 
-                // The days go on top of the osu!direct time left, or start from now when it has run out.
-                await ExecuteAsync(
+                var recent = await ScalarAsync(
                     connection,
                     transaction,
-                    $"INSERT INTO `{VotesTable}` (user_id, votes, first_voted_at, last_voted_at, direct_until) "
-                    + "VALUES (@id, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP(), IF(@days > 0, DATE_ADD(UTC_TIMESTAMP(), INTERVAL @days DAY), NULL)) "
-                    + "ON DUPLICATE KEY UPDATE votes = votes + 1, last_voted_at = UTC_TIMESTAMP(), direct_until = IF(@days > 0, "
-                    + "DATE_ADD(GREATEST(COALESCE(direct_until, UTC_TIMESTAMP()), UTC_TIMESTAMP()), INTERVAL @days DAY), direct_until)",
+                    $"SELECT 1 FROM `{VotesTable}` WHERE user_id = @id AND last_voted_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 11 HOUR) FOR UPDATE",
                     cancellationToken,
-                    ("@id", userId),
-                    ("@days", directDays)).ConfigureAwait(false);
+                    ("@id", userId)).ConfigureAwait(false);
+
+                if (recent is null)
+                {
+                    // The days go on top of the osu!direct time left, or start from now when it has run out.
+                    await ExecuteAsync(
+                        connection,
+                        transaction,
+                        $"INSERT INTO `{VotesTable}` (user_id, votes, first_voted_at, last_voted_at, direct_until) "
+                        + "VALUES (@id, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP(), IF(@days > 0, DATE_ADD(UTC_TIMESTAMP(), INTERVAL @days DAY), NULL)) "
+                        + "ON DUPLICATE KEY UPDATE votes = votes + 1, last_voted_at = UTC_TIMESTAMP(), direct_until = IF(@days > 0, "
+                        + "DATE_ADD(GREATEST(COALESCE(direct_until, UTC_TIMESTAMP()), UTC_TIMESTAMP()), INTERVAL @days DAY), direct_until)",
+                        cancellationToken,
+                        ("@id", userId),
+                        ("@days", directDays)).ConfigureAwait(false);
+                }
 
                 int votes;
                 DateTime? directEnds;
