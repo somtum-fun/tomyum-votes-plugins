@@ -59,8 +59,10 @@ public sealed class MySqlVoteStoreTests
         var bought = await db.ScalarDateAsync("SELECT osu_subscriptionexpiry FROM {osu}.phpbb_users WHERE user_id = 2");
 
         var first = await store.RecordVoteAsync(1, 1, default);
+        await db.ExecAsync("UPDATE {tomyum}.plugin_votes SET last_voted_at = UTC_TIMESTAMP() - INTERVAL 12 HOUR WHERE user_id = 1");
         var second = await store.RecordVoteAsync(1, 1, default);
         var supporter = await store.RecordVoteAsync(2, 2, default);
+        await db.ExecAsync("UPDATE {tomyum}.plugin_votes SET last_voted_at = UTC_TIMESTAMP() - INTERVAL 12 HOUR WHERE user_id = 1");
         var countOnly = await store.RecordVoteAsync(1, 0, default);
 
         var now = await db.ScalarDateAsync("SELECT UTC_TIMESTAMP()");
@@ -95,7 +97,7 @@ public sealed class MySqlVoteStoreTests
         await db.ExecAsync("INSERT INTO {osu}.phpbb_users VALUES (1, 'a', 'a', 0, 0, NULL); "
             + "CREATE TABLE {tomyum}.plugin_votes (user_id INT UNSIGNED NOT NULL PRIMARY KEY, votes INT UNSIGNED NOT NULL DEFAULT 0, "
             + "first_voted_at DATETIME NOT NULL, last_voted_at DATETIME NOT NULL); "
-            + "INSERT INTO {tomyum}.plugin_votes VALUES (1, 4, UTC_TIMESTAMP(), UTC_TIMESTAMP())");
+            + "INSERT INTO {tomyum}.plugin_votes VALUES (1, 4, UTC_TIMESTAMP() - INTERVAL 2 DAY, UTC_TIMESTAMP() - INTERVAL 1 DAY)");
         var store = db.Store();
 
         var result = await store.RecordVoteAsync(1, 1, default);
@@ -105,18 +107,19 @@ public sealed class MySqlVoteStoreTests
     }
 
     [MySqlFact]
-    public async Task Votes_at_the_same_moment_all_count()
+    public async Task Repeated_callbacks_during_cooldown_do_not_stack_rewards()
     {
         await using var db = await TestDatabases.CreateAsync();
         await db.ExecAsync("INSERT INTO {osu}.phpbb_users VALUES (1, 'a', 'a', 0, 0, NULL)");
         var store = db.Store();
-        await store.RecordVoteAsync(1, 1, default);
+        await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => store.RecordVoteAsync(1, 1, default)));
+        Assert.Equal(1, (await store.GetStatusAsync(1, default)).Votes);
         var before = await db.ScalarDateAsync("SELECT direct_until FROM {tomyum}.plugin_votes WHERE user_id = 1");
 
         await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => Task.Run(() => store.RecordVoteAsync(1, 1, default))));
 
-        Assert.Equal(11, (await store.GetStatusAsync(1, default)).Votes);
-        Assert.Equal(before.AddDays(10), await db.ScalarDateAsync("SELECT direct_until FROM {tomyum}.plugin_votes WHERE user_id = 1"));
+        Assert.Equal(1, (await store.GetStatusAsync(1, default)).Votes);
+        Assert.Equal(before, await db.ScalarDateAsync("SELECT direct_until FROM {tomyum}.plugin_votes WHERE user_id = 1"));
     }
 
     [MySqlFact]

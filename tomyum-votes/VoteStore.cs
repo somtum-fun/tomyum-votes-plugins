@@ -151,7 +151,7 @@ public sealed class MySqlVoteStore : IVoteStore
             var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
             await using (transaction.ConfigureAwait(false))
             {
-                var exists = await ScalarAsync(connection, transaction, $"SELECT 1 FROM {_users} WHERE user_id = @id", cancellationToken, ("@id", userId))
+                var exists = await ScalarAsync(connection, transaction, $"SELECT 1 FROM {_users} WHERE user_id = @id FOR UPDATE", cancellationToken, ("@id", userId))
                     .ConfigureAwait(false);
                 if (exists is null)
                     throw new InvalidOperationException($"user {userId} doesn't exist");
